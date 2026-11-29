@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<!--
+  World Population Explorer, 1950–2100
+  By Baker Husein · Data: UN World Population Prospects 2024
+  One self-contained page: live tickers on top, the Tableau Public workbook below,
+  and the two talk to each other through the Tableau Embedding API v3.
+-->
+<html lang="en">
+<head>
+  <!-- ===== 1. HTML HEAD: page settings ===== -->
+  <meta charset="utf-8">
+  <!-- Makes phones render the page at device width instead of a zoomed-out desktop page -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>World Population Explorer, 1950–2100</title>
+  <meta name="description" content="Live world population tickers and an interactive Tableau dashboard built on UN World Population Prospects 2024 data.">
+
+  <!-- ===== 2. CSS: look and feel, matched to the Tableau dashboards ===== -->
+  <style>
+    /* Colour tokens in one place, so every colour on the page comes from the dashboard palette */
+    :root {
+      --page: #2b2b2b;          /* near-black page behind everything */
+      --panel: #474747;         /* same grey as the dashboard background */
+      --panel-edge: #5a5a5a;    /* thin borders */
+      --text: #E6E6E6;          /* main light text */
+      --muted: #B0B0B0;         /* secondary text */
+      --births: #7FB77E;
+      --deaths: #E07A7A;
+      --africa: #F4A261; --asia: #E76F51; --europe: #8AB6D6;
+      --latam: #2A9D8F; --namerica: #E9C46A; --oceania: #B5A1E0;
+      --accent: #8AB6D6;        /* used for focus rings and the active tab */
+    }
+
+    /* Reset the box model so padding never makes an element wider than its width */
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      line-height: 1.4;
+    }
+
+    /* Everything sits in a column as wide as the 1200px dashboard, centred, with a 16px gutter on phones */
+    .wrap { max-width: 1232px; margin: 0 auto; padding: 24px 16px 32px; }
+
+    header h1 { margin: 0 0 4px; font-size: clamp(1.5rem, 3vw, 2.1rem); font-weight: 700; }
+    header p  { margin: 0 0 20px; color: var(--muted); }
+
+    /* ----- Ticker panel ----- */
+    .tickers {
+      background: var(--panel);
+      border: 1px solid var(--panel-edge);
+      border-radius: 10px;
+      padding: 16px 20px 20px;
+      margin-bottom: 20px;
+    }
+    .ticker-top {
+      display: flex; flex-wrap: wrap; gap: 12px;
+      align-items: center; justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .where { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .where-name { font-size: 1.15rem; font-weight: 600; }
+    /* Small coloured dot showing which continent the selected place belongs to */
+    .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--text); flex: none; }
+
+    /* The mode badge: LIVE (green pulse), HISTORICAL or PROJECTED */
+    .badge {
+      font-size: .72rem; font-weight: 700; letter-spacing: .08em;
+      padding: 3px 9px; border-radius: 999px; border: 1px solid currentColor;
+    }
+    .badge.live { color: var(--births); }
+    .badge.live::before {
+      content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px;
+      border-radius: 50%; background: currentColor; vertical-align: 1px;
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    .badge.historical { color: var(--namerica); }
+    .badge.projected  { color: var(--oceania); }
+    @keyframes pulse { 50% { opacity: .25; } }
+    /* Respect people who turn animations off in their system settings */
+    @media (prefers-reduced-motion: reduce) { .badge.live::before { animation: none; } }
+
+    .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    select, button {
+      font: inherit; color: var(--text);
+      background: #3a3a3a; border: 1px solid var(--panel-edge);
+      border-radius: 6px; padding: 7px 12px;
+    }
+    select { max-width: 100%; }
+    button { cursor: pointer; }
+    button:hover, select:hover { border-color: var(--muted); }
+    button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button:disabled { opacity: .5; cursor: default; }
+
+    /* Four number cards in a responsive grid: 4 across on desktop, 2 on tablets, 1 on phones */
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: #3d3d3d; border-radius: 8px; padding: 12px 14px;
+      border-top: 3px solid var(--text);
+    }
+    .card.births { border-top-color: var(--births); }
+    .card.deaths { border-top-color: var(--deaths); }
+    .card.migration { border-top-color: var(--accent); }
+    .card .label { font-size: .8rem; color: var(--muted); }
+    /* tabular-nums keeps every digit the same width, so a ticking number doesn't jitter */
+    .card .value {
+      font-size: clamp(1.3rem, 2.4vw, 1.75rem); font-weight: 700;
+      font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap;
+    }
+    .muted { color: var(--muted); }
+    .note { margin: 12px 0 0; font-size: .8rem; color: var(--muted); }
+
+    /* ----- Dashboard tabs + viz ----- */
+    .tabbar { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+    .tab { padding: 8px 18px; border-radius: 6px 6px 0 0; }
+    .tab[aria-selected="true"] { background: var(--panel); border-color: var(--accent); font-weight: 600; }
+
+    /* The dashboards are a fixed 1200px wide. On a small screen this box scrolls sideways,
+       so the page itself never does. */
+    .viz-scroll { overflow-x: auto; border-radius: 8px; background: var(--panel); }
+    tableau-viz { display: block; width: 1200px; min-height: 927px; margin: 0 auto; }
+    .viz-status { padding: 12px 16px; color: var(--muted); font-size: .9rem; }
+
+    footer { margin-top: 24px; font-size: .85rem; color: var(--muted); }
+    footer a { color: var(--accent); }
+  </style>
+</head>
+
+<body>
+  <!-- ===== 3. HTML BODY: the page structure ===== -->
+  <div class="wrap">
+    <header>
+      <h1>World Population Explorer, 1950–2100</h1>
+      <p>Live estimates for right now, plus 150 years of history and projections. Pick a place here or click one on the map, and both stay in sync.</p>
+    </header>
+
+    <!-- Live ticker panel. aria-live is off on purpose: a screen reader announcing a number
+         that changes every second would be unusable. -->
+    <section class="tickers" aria-label="Population tickers">
+      <div class="ticker-top">
+        <div class="where">
+          <span class="dot" id="loc-dot"></span>
+          <span class="where-name" id="loc-name">World</span>
+          <span class="badge live" id="mode-badge">LIVE</span>
+          <span class="muted" id="mode-detail"></span>
+        </div>
+        <div class="controls">
+          <label for="loc-select" class="muted" style="font-size:.85rem">Show</label>
+          <!-- Filled in by JavaScript from ticker.json: World, then continents, then countries -->
+          <select id="loc-select" aria-label="Choose world, continent or country"></select>
+          <button id="back-to-now" type="button" title="World, current year, live">Back to now</button>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card"><div class="label" id="lbl-pop">Population right now</div><div class="value" id="val-pop">…</div></div>
+        <div class="card births"><div class="label" id="lbl-births">Births this year so far</div><div class="value" id="val-births">…</div></div>
+        <div class="card deaths"><div class="label" id="lbl-deaths">Deaths this year so far</div><div class="value" id="val-deaths">…</div></div>
+        <div class="card migration"><div class="label" id="lbl-mig">Net migration this year so far</div><div class="value" id="val-mig">…</div></div>
+      </div>
+      <p class="note" id="ticker-note">Live numbers are estimates: they spread the UN's yearly figures evenly across the year, by the second.</p>
+    </section>
+
+    <!-- Our own tab buttons. Tableau's built-in tabs are hidden (hide-tabs below). -->
+    <nav class="tabbar" role="tablist" aria-label="Dashboards">
+      <button class="tab" role="tab" type="button" aria-selected="true"  data-sheet="Population Dashboard" disabled>Population</button>
+      <button class="tab" role="tab" type="button" aria-selected="false" data-sheet="Drivers Dashboard" disabled>Drivers</button>
+    </nav>
+
+    <div class="viz-scroll">
+      <!-- The Tableau web component. It does nothing until the Tableau script (loaded in section 4) defines it. -->
+      <tableau-viz id="viz"
+        src="https://public.tableau.com/views/WorldPopulationExplorer19502100/PopulationDashboard"
+        width="1200" height="927"
+        toolbar="bottom"
+        hide-tabs>
+      </tableau-viz>
+      <div class="viz-status" id="viz-status">Loading the dashboard from Tableau Public…</div>
+    </div>
+
+    <footer>
+      Data: <a href="https://population.un.org/wpp/" target="_blank" rel="noopener">UN World Population Prospects 2024</a>
+      (medium scenario). Live figures are interpolated estimates, not a real-time count.
+      · By Baker Husein
+      · <a href="https://github.com/BAKER-2/world-population-explorer" target="_blank" rel="noopener">Code on GitHub</a>
+      · <a href="https://public.tableau.com/views/WorldPopulationExplorer19502100/PopulationDashboard" target="_blank" rel="noopener">Open in Tableau Public</a>
+    </footer>
+  </div>
+
+  <script type="module">
+  // ======================================================================
+  // 4. JAVASCRIPT — SETTINGS
+  // ======================================================================
+  // Names that must match the Tableau workbook exactly.
+  const TABLEAU_JS   = 'https://public.tableau.com/javascripts/api/tableau.embedding.3.latest.min.js';
+  const PARAM_NAME   = 'Country Selector';   // string parameter on both dashboards
+  const PARAM_ALL    = 'All';                // its "whole world" value (displayed as "World")
+  const YEAR_FIELD   = 'Year';               // the Year filter on the Population Dashboard
+  const POP_SHEET    = 'Population Dashboard';
+  const WORLD_ISO    = 'WLD';
+
+  // Continent → colour, the same palette as the dashboards
+  const CONTINENT_COLOURS = {
+    'Africa': '#F4A261', 'Asia': '#E76F51', 'Europe': '#8AB6D6',
+    'Latin America and the Caribbean': '#2A9D8F', 'Northern America': '#E9C46A', 'Oceania': '#B5A1E0'
+  };
+
+  // en-US number formats: 8,123,456,789 and +12,345 / −12,345 for migration
+  const fmt       = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+  const fmtSigned = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0, signDisplay: 'exceptZero' });
+
+  // Shortcut for document.getElementById
+  const $ = (id) => document.getElementById(id);
+
+  // ======================================================================
+  // 5. JAVASCRIPT — STATE
+  // ======================================================================
+  // One small object holds everything the page is currently showing.
+  // Every control changes the state and then calls render(); nothing edits the screen directly.
+  const CURRENT_YEAR = new Date().getUTCFullYear();
+  const state = {
+    iso: WORLD_ISO,          // which place the tickers show (iso3, e.g. 'JOR' for Jordan)
+    year: CURRENT_YEAR,      // which year: current year = live, anything else = fixed history
+  };
+
+  // Lookups filled by loadData()
+  const tickerByIso  = new Map();   // iso3 → this year's ticker record
+  const historyByKey = new Map();   // 'iso3|year' → history record
+  const isoByName    = new Map();   // UN name ('Jordan') → iso3 ('JOR')
+  const places       = [];          // every location in ticker.json, for the dropdown
+  let scale = 1;                    // 1 if the files are in persons, 1000 if in thousands
+
+  // ======================================================================
+  // 6. JAVASCRIPT — DATA LOADING
+  // ======================================================================
+  async function getJson(path) {
+    // no-cache: always ask GitHub Pages if there is a newer file (it re-checks, it doesn't re-download if unchanged)
+    const res = await fetch(path, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    return res.json();
+  }
+
+  async function loadData() {
+    // Load both files at the same time instead of one after the other
+    const [ticker, history] = await Promise.all([
+      getJson('data/ticker.json'),
+      getJson('data/history.json'),
+    ]);
+
+    // Keep only this year's ticker rows. If the file hasn't been refreshed into the new year yet,
+    // fall back to the latest year it does have, so the page never goes blank on 1 January.
+    const years = [...new Set(ticker.map(r => r.year))];
+    const tickerYear = years.includes(CURRENT_YEAR) ? CURRENT_YEAR : Math.max(...years.filter(y => y <= CURRENT_YEAR));
+    for (const r of ticker) {
+      if (r.year !== tickerYear) continue;
+      tickerByIso.set(r.iso3, r);
+      isoByName.set(r.country, r.iso3);
+      places.push(r);
+    }
+    for (const h of history) historyByKey.set(`${h.iso3}|${h.year}`, h);
+
+    // Safety check on units: the UN publishes in thousands. The world has about 8 billion people,
+    // so if the World row says roughly 8 million, multiply everything by 1,000.
+    const world = tickerByIso.get(WORLD_ISO);
+    if (world && world.pop_jan1 < 1e8) scale = 1000;
+  }
+
+  // Build the <select>: World first, then continents, then countries A–Z
+  function buildSelect() {
+    const sel = $('loc-select');
+    const byName = (a, b) => a.country.localeCompare(b.country);
+    const continents = places.filter(p => p.iso3.startsWith('CONT_')).sort(byName);
+    const countries  = places.filter(p => p.iso3 !== WORLD_ISO && !p.iso3.startsWith('CONT_')).sort(byName);
+
+    sel.add(new Option('World', WORLD_ISO));
+    for (const [label, list] of [['Continents', continents], ['Countries', countries]]) {
+      const group = document.createElement('optgroup');
+      group.label = label;
+      for (const p of list) group.appendChild(new Option(p.country, p.iso3));
+      sel.appendChild(group);
+    }
+    sel.value = state.iso;
+  }
+
+  // ======================================================================
+  // 7. JAVASCRIPT — TICKER MATH
+  // ======================================================================
+  // Fraction of the current UTC year that has passed: 0.0 on 1 Jan 00:00, ~0.5 on 2 Jul, ~1.0 on 31 Dec.
+  // Using real year lengths means leap years are handled automatically.
+  function yearFraction(now = Date.now()) {
+    const y = new Date(now).getUTCFullYear();
+    const start = Date.UTC(y, 0, 1);
+    const end   = Date.UTC(y + 1, 0, 1);
+    return (now - start) / (end - start);
+  }
+
+  // Live numbers for one place, right now
+  function liveValues(rec) {
+    const f = yearFraction();
+    return {
+      // Linear interpolation between 1 Jan this year and 1 Jan next year
+      pop:       (rec.pop_jan1 + (rec.pop_jan1_next - rec.pop_jan1) * f) * scale,
+      // Yearly totals spread evenly across the year
+      births:    rec.births * f * scale,
+      deaths:    rec.deaths * f * scale,
+      migration: rec.net_migration * f * scale,
+    };
+  }
+
+  // Fixed numbers for a past or future year, straight from history.json
+  function fixedValues(iso, year) {
+    const h = historyByKey.get(`${iso}|${year}`);
+    if (!h) return null;
+    return { pop: h.pop_mid * scale, births: h.births * scale, deaths: h.deaths * scale, migration: h.net_migration * scale };
+  }
+
+  // ======================================================================
+  // 8. JAVASCRIPT — RENDERING
+  // ======================================================================
+  // Only touch the page when the text actually changes; this keeps a 60-frames-per-second loop cheap.
+  function setText(id, text) {
+    const el = $(id);
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  // Draws the labels and badge. Called whenever the place or the year changes.
+  function renderFrame() {
+    const rec = tickerByIso.get(state.iso);
+    setText('loc-name', rec ? rec.country : state.iso);
+    $('loc-dot').style.background = rec ? (CONTINENT_COLOURS[rec.continent] || CONTINENT_COLOURS[rec.country] || '#E6E6E6') : '#E6E6E6';
+    $('loc-select').value = state.iso;
+
+    const live = isLive();
+    const badge = $('mode-badge');
+    const mode = live ? 'live' : (state.year < CURRENT_YEAR ? 'historical' : 'projected');
+    badge.className = `badge ${mode}`;
+    badge.textContent = mode.toUpperCase();
+    setText('mode-detail', live ? '' : String(state.year));
+
+    setText('lbl-pop',    live ? 'Population right now' : `Population, mid-${state.year}`);
+    setText('lbl-births', live ? 'Births this year so far' : `Births in ${state.year}`);
+    setText('lbl-deaths', live ? 'Deaths this year so far' : `Deaths in ${state.year}`);
+    setText('lbl-mig',    live ? 'Net migration this year so far' : `Net migration in ${state.year}`);
+    setText('ticker-note', live
+      ? "Live numbers are estimates: they spread the UN's yearly figures evenly across the year, by the second."
+      : `Fixed ${mode} values for ${state.year} from UN WPP 2024. Press "Back to now" to return to live.`);
+  }
+
+  // Live only when the year is the current one AND we have a ticker row for the place
+  function isLive() {
+    return state.year === CURRENT_YEAR && tickerByIso.has(state.iso);
+  }
+
+  // Writes the four numbers. In live mode this runs every animation frame.
+  function renderNumbers() {
+    const v = isLive() ? liveValues(tickerByIso.get(state.iso)) : fixedValues(state.iso, state.year);
+    setText('val-pop',    v ? fmt.format(v.pop)          : '—');
+    setText('val-births', v ? fmt.format(v.births)       : '—');
+    setText('val-deaths', v ? fmt.format(v.deaths)       : '—');
+    setText('val-mig',    v ? fmtSigned.format(v.migration) : '—');
+  }
+
+  // The animation loop: the browser calls tick ~60 times a second (and pauses it in background tabs)
+  function tick() {
+    if (isLive()) renderNumbers();
+    requestAnimationFrame(tick);
+  }
+
+  // Change what the tickers show. Both the dropdown and Tableau events go through here.
+  function setPlace(iso) {
+    if (!tickerByIso.has(iso)) iso = WORLD_ISO;
+    state.iso = iso;
+    renderFrame(); renderNumbers();
+  }
+  function setYear(year) {
+    if (!Number.isInteger(year)) return;
+    state.year = year;
+    renderFrame(); renderNumbers();
+  }
+
+  // ======================================================================
+  // 9. JAVASCRIPT — TABLEAU WIRING (two-way link)
+  // ======================================================================
+  const viz = $('viz');
+  let tableau = null;        // the loaded Embedding API module (gives us the event names)
+  let pendingYear = null;    // a Year we couldn't apply because the Drivers tab was showing
+
+  // --- Page → Tableau: set the Country Selector parameter ---
+  async function setTableauCountry(iso) {
+    if (!tableau) return;
+    // Continents aren't values of the parameter, so for a continent the dashboard shows the world
+    const value = (iso === WORLD_ISO || iso.startsWith('CONT_')) ? PARAM_ALL : tickerByIso.get(iso).country;
+    try {
+      await viz.workbook.changeParameterValueAsync(PARAM_NAME, value);
+    } catch (err) {
+      // Some Tableau versions want the display alias ("World") rather than the stored value ("All")
+      if (value === PARAM_ALL) {
+        try { await viz.workbook.changeParameterValueAsync(PARAM_NAME, 'World'); return; } catch (e) { /* fall through */ }
+      }
+      console.warn('Could not set Country Selector to', value, err);
+    }
+  }
+
+  // --- Page → Tableau: set the Year filter on the Population Dashboard ---
+  async function setTableauYear(year) {
+    if (!tableau) return;
+    const sheet = viz.workbook.activeSheet;
+    // Filters can only be changed on the dashboard that is showing. If it's Drivers, remember the year for later.
+    if (sheet.name !== POP_SHEET) { pendingYear = year; return; }
+    pendingYear = null;
+    for (const ws of sheet.worksheets) {
+      // Only touch worksheets that actually have a Year filter, and only if its value differs
+      const filters = await ws.getFiltersAsync();
+      const f = filters.find(x => x.fieldName === YEAR_FIELD);
+      if (!f) continue;
+      const current = f.appliedValues && f.appliedValues[0] ? Number(f.appliedValues[0].value) : null;
+      if (current === year) continue;
+      try {
+        await ws.applyFilterAsync(YEAR_FIELD, [String(year)], tableau.FilterUpdateType.Replace);
+      } catch (err) { console.warn(`Year filter on "${ws.name}":`, err); }
+    }
+  }
+
+  // --- Tableau → Page: the Country Selector changed (dropdown on the dashboard, or a map/bubble click) ---
+  async function onParameterChanged(event) {
+    const p = await event.detail.getParameterAsync();
+    if (p.name !== PARAM_NAME) return;
+    const v = p.currentValue.value;
+    // If a continent is showing and the dashboard says "All", keep the continent (that "All" came from us)
+    if ((v === PARAM_ALL || v === 'World') && state.iso.startsWith('CONT_')) return;
+    setPlace(v === PARAM_ALL || v === 'World' ? WORLD_ISO : (isoByName.get(v) || WORLD_ISO));
+  }
+
+  // --- Tableau → Page: a filter changed; we only care about Year ---
+  async function onFilterChanged(event) {
+    if (event.detail.fieldName !== YEAR_FIELD) return;
+    const f = await event.detail.getFilterAsync();
+    const first = f.appliedValues && f.appliedValues[0];
+    if (first) setYear(Number(first.value));
+  }
+
+  // --- Tableau → Page: the dashboard tab changed; keep our buttons in sync ---
+  function onTabSwitched(event) {
+    markTab(event.detail.newSheetName);
+    if (event.detail.newSheetName === POP_SHEET && pendingYear !== null) setTableauYear(pendingYear);
+  }
+
+  function markTab(sheetName) {
+    document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.sheet === sheetName)));
+  }
+
+  // --- Custom tab buttons → activateSheetAsync ---
+  document.querySelectorAll('.tab').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!tableau || viz.workbook.activeSheet.name === btn.dataset.sheet) return;
+      try {
+        await viz.workbook.activateSheetAsync(btn.dataset.sheet);
+        markTab(btn.dataset.sheet);
+      } catch (err) { console.warn('Could not switch tab:', err); }
+    });
+  });
+
+  // Load the Tableau script. It's a separate dynamic import on purpose: if Tableau Public is down,
+  // this fails on its own and the tickers above keep working.
+  async function connectTableau() {
+    try {
+      tableau = await import(TABLEAU_JS);
+    } catch (err) {
+      $('viz-status').textContent = 'The Tableau dashboard could not be loaded right now. The tickers above still work.';
+      return;
+    }
+    const E = tableau.TableauEventType;
+    viz.addEventListener(E.FirstInteractive, async () => {
+      $('viz-status').remove();
+      document.querySelectorAll('.tab').forEach(b => (b.disabled = false));
+      markTab(viz.workbook.activeSheet.name);
+      viz.addEventListener(E.ParameterChanged, onParameterChanged);
+      viz.addEventListener(E.FilterChanged, onFilterChanged);
+      viz.addEventListener(E.TabSwitched, onTabSwitched);
+      // Open on "now": the dashboard was saved on some year; line it up with the live tickers
+      await setTableauYear(state.year);
+      await setTableauCountry(state.iso);
+    });
+    viz.addEventListener(E.VizLoadError, () => {
+      $('viz-status').textContent = 'Tableau Public returned an error loading the dashboard. Try refreshing.';
+    });
+  }
+
+  // ======================================================================
+  // 10. JAVASCRIPT — CONTROLS: dropdown and "Back to now"
+  // ======================================================================
+  $('loc-select').addEventListener('change', (e) => {
+    setPlace(e.target.value);
+    setTableauCountry(state.iso);
+  });
+
+  // Back to now: World, current year, live — on the page AND on the dashboard
+  $('back-to-now').addEventListener('click', async () => {
+    state.iso = WORLD_ISO;
+    state.year = CURRENT_YEAR;
+    renderFrame(); renderNumbers();
+    await setTableauCountry(WORLD_ISO);
+    await setTableauYear(CURRENT_YEAR);
+  });
+
+  // ======================================================================
+  // 11. START-UP
+  // ======================================================================
+  connectTableau();                 // start loading Tableau straight away, in parallel with the data
+  try {
+    await loadData();
+    buildSelect();
+    renderFrame(); renderNumbers();
+    requestAnimationFrame(tick);
+  } catch (err) {
+    console.error(err);
+    setText('ticker-note', 'The population data could not be loaded. Please refresh the page.');
+    ['val-pop', 'val-births', 'val-deaths', 'val-mig'].forEach(id => setText(id, '—'));
+  }
+  </script>
+</body>
+</html>
