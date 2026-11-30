@@ -1,0 +1,53 @@
+# Monthly data refresh for World Population Explorer.
+# Runs refresh_data.py, and commits data/*.json only if the numbers changed.
+name: Refresh population data
+
+on:
+  schedule:
+    - cron: "0 6 1 * *"      # 06:00 UTC on the 1st of every month
+  workflow_dispatch:          # adds a "Run workflow" button for manual runs
+
+# The robot needs permission to push the updated JSON back to the repo.
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15       # stop a stuck run instead of burning minutes
+
+    steps:
+      # 1. Get a copy of the repo onto the runner
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      # 2. Install Python, and cache pip downloads so later runs are faster
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      # 3. Install the exact library versions listed in requirements.txt
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # 4. Run the pipeline. The Google key is optional: if the secret
+      #    doesn't exist, the script skips Google Sheets.
+      - name: Run refresh script
+        env:
+          GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
+        run: python refresh_data.py
+
+      # 5. Commit and push only if the JSON files actually changed
+      - name: Commit if data changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/ticker.json data/history.json
+          if git diff --staged --quiet; then
+            echo "No changes in data, nothing to commit."
+          else
+            git commit -m "Monthly data refresh $(date -u +%Y-%m-%d)"
+            git push
+          fi
