@@ -4,7 +4,9 @@
 
 **[Open the live site](https://baker-2.github.io/world-population-explorer/)** · **[Tableau Public workbook](https://public.tableau.com/views/WorldPopulationExplorer19502100/PopulationDashboard)**
 
-![The live site: tickers on top, embedded dashboard below](images/hero.png)
+![The live site: clicking countries on the map and the scatter updates the live tickers](Assets/Webpage_Recording.gif)
+
+*Click a country on the map or a bubble on the scatter and the live tickers follow. Change the year and they switch from LIVE to fixed HISTORICAL or PROJECTED values.*
 
 `Python` `pandas` `Tableau Public` `Tableau Embedding API v3` `JavaScript` `GitHub Actions` `Google Sheets API` `GitHub Pages`
 
@@ -18,6 +20,8 @@
 - **Two-way link.** Choose a country in the page's dropdown and the dashboard follows. Click a country on the dashboard and the tickers follow. Year works the same way. **Back to now** resets both to the world, live.
 - **Hands-off refresh.** A scheduled GitHub Action reruns the pipeline every month, checks the numbers, and commits new data only when something changed.
 
+![Population dashboard: live tickers above a map, population trend, top 20 countries and male vs female split](Assets/Population_Dashboard.png)
+
 ## Key findings (UN WPP 2024, medium scenario)
 
 | | |
@@ -27,11 +31,11 @@
 | **Asia peaks in 2054** (about 5.3 billion), then shrinks. | **Europe already peaked in 2020** (about 750 million) and falls to about 590 million by 2100. |
 | **Jordan** grew from about 440,000 people in 1950 to 11.6 million in 2026, and is projected to reach 21.3 million by 2100. | Births in Jordan are still about 6 times deaths today (223k vs 38k in 2026). By 2100 they are almost level. |
 
-![Animated scatter: fertility vs life expectancy for every country, 1950 to 2100](images/scatter-animation.gif)
+![Animated scatter: fertility vs life expectancy for every country, 1950 to 2100](Assets/Scatter_Plot_Animation.gif)
 
 *Every country's fertility rate against its life expectancy, year by year. Countries move from the top left (many children, short lives) to the bottom right (few children, long lives) at very different times.*
 
-![Drivers dashboard: fertility vs life expectancy, births vs deaths, migration top and bottom 10](images/drivers-dashboard.png)
+![Drivers dashboard: fertility vs life expectancy, births vs deaths, migration top and bottom 10](Assets/Drivers_Dashboard.png)
 
 ---
 
